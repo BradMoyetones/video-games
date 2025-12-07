@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="es">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>Aventura Pixel 2D</title>
+        <style>
+            body {
+                margin: 0;
+                padding: 0;
+                background-color: #1a1a2e; /* Fondo oscuro fuera del juego */
+                color: white;
+                font-family: 'Courier New', Courier, monospace;
+                display: flex;
+                justify-content: center;
+                align-items: center;
+                height: 100vh;
+                overflow: hidden;
+            }
+            #game-container {
+                box-shadow: 0 0 20px rgba(0, 0, 0, 0.5);
+                border: 4px solid #4a4e69;
+                border-radius: 8px;
+            }
+            .instructions {
+                position: absolute;
+                bottom: 10px;
+                color: #888;
+                font-size: 12px;
+            }
+        </style>
+        <!-- Cargamos Phaser 3 desde CDN -->
+        <script src="https://cdn.jsdelivr.net/npm/phaser@3.60.0/dist/phaser.min.js"></script>
+    </head>
+    <body>
+        <div id="game-container"></div>
+        <div class="instructions">Usa las Flechas para Moverte | Espacio o Arriba para Saltar</div>
+
+        <script>
+            /**
+             * CONFIGURACIÓN PRINCIPAL
+             * Aquí definimos el tamaño del juego y las físicas.
+             */
+            const config = {
+                type: Phaser.AUTO,
+                width: 800,
+                height: 600,
+                parent: 'game-container',
+                pixelArt: true, // Importante para que no se vea borroso al escalar
+                physics: {
+                    default: 'arcade',
+                    arcade: {
+                        gravity: { y: 1000 }, // Gravedad fuerte para sensación de plataforma
+                        debug: false,
+                    },
+                },
+                scene: [], // Las escenas se añadirán abajo
+            };
+
+            /**
+             * ESCENA 1: CARGA Y GENERACIÓN DE ASSETS
+             * En un proyecto real cargarías imágenes .png. Aquí las creamos con código
+             * para que el ejemplo sea portable y no rompa por falta de archivos.
+             */
+            class BootScene extends Phaser.Scene {
+                constructor() {
+                    super('BootScene');
+                }
+
+                preload() {
+                    // Creamos una barra de carga simple
+                    let loadingText = this.add
+                        .text(400, 300, 'Generando Pixel Art...', { fontSize: '20px', fill: '#fff' })
+                        .setOrigin(0.5);
+                }
+
+                create() {
+                    // --- 1. Generar Textura del Cielo (Gradiente) ---
+                    const skyCanvas = this.textures.createCanvas('sky', 800, 600);
+                    const ctxSky = skyCanvas.context;
+                    const gradient = ctxSky.createLinearGradient(0, 0, 0, 600);
+                    gradient.addColorStop(0, '#87CEEB'); // Azul cielo
+                    gradient.addColorStop(1, '#E0F7FA'); // Blanco nube
+                    ctxSky.fillStyle = gradient;
+                    ctxSky.fillRect(0, 0, 800, 600);
+                    skyCanvas.refresh();
+
+                    // --- 2. Generar Textura del Bloque de Pasto ---
+                    const platformCanvas = this.textures.createCanvas('ground', 32, 32);
+                    const ctxPlat = platformCanvas.context;
+                    ctxPlat.fillStyle = '#5D4037'; // Tierra marrón
+                    ctxPlat.fillRect(0, 0, 32, 32);
+                    ctxPlat.fillStyle = '#76FF03'; // Pasto verde brillante
+                    ctxPlat.fillRect(0, 0, 32, 8); // Capa superior
+                    // Detalles de pixel
+                    ctxPlat.fillStyle = '#4E342E';
+                    ctxPlat.fillRect(5, 10, 4, 4);
+                    ctxPlat.fillRect(20, 20, 6, 4);
+                    platformCanvas.refresh();
+
+                    // --- 3. Generar el Personaje (Estilo Pixel) ---
+                    const playerCanvas = this.textures.createCanvas('player', 32, 32);
+                    const ctxPlayer = playerCanvas.context;
+                    // Cuerpo
+                    ctxPlayer.fillStyle = '#FF5722'; // Naranja heroico
+                    ctxPlayer.fillRect(4, 8, 24, 24);
+                    // Ojos
+                    ctxPlayer.fillStyle = '#FFFFFF';
+                    ctxPlayer.fillRect(8, 12, 6, 6);
+                    ctxPlayer.fillRect(20, 12, 6, 6);
+                    ctxPlayer.fillStyle = '#000000';
+                    ctxPlayer.fillRect(10, 14, 2, 2);
+                    ctxPlayer.fillRect(22, 14, 2, 2);
+                    // Banda en la cabeza
+                    ctxPlayer.fillStyle = '#FFC107';
+                    ctxPlayer.fillRect(4, 8, 24, 4);
+                    playerCanvas.refresh();
+
+                    // --- 4. Generar la Meta (Bandera/Portal) ---
+                    const goalCanvas = this.textures.createCanvas('goal', 32, 64);
+                    const ctxGoal = goalCanvas.context;
+                    ctxGoal.fillStyle = '#DDD'; // Poste
+                    ctxGoal.fillRect(2, 10, 4, 54);
+                    ctxGoal.fillStyle = '#D50000'; // Bandera roja
+                    ctxGoal.fillRect(6, 10, 24, 16);
+                    goalCanvas.refresh();
+
+                    // --- 5. Partículas (Polvo al saltar) ---
+                    const particleCanvas = this.textures.createCanvas('dust', 4, 4);
+                    particleCanvas.context.fillStyle = '#FFFFFF';
+                    particleCanvas.context.fillRect(0, 0, 4, 4);
+                    particleCanvas.refresh();
+
+                    // Ir al Menú
+                    this.scene.start('MenuScene');
+                }
+            }
+
+            /**
+             * ESCENA 2: MENÚ PRINCIPAL
+             */
+            class MenuScene extends Phaser.Scene {
+                constructor() {
+                    super('MenuScene');
+                }
+
+                create() {
+                    this.add.image(400, 300, 'sky');
+
+                    // Título con sombra
+                    const title = this.add
+                        .text(400, 200, 'PIXEL JUMP', {
+                            fontSize: '64px',
+                            fontFamily: 'Impact',
+                            fill: '#ffffff',
+                            stroke: '#000000',
+                            strokeThickness: 6,
+                        })
+                        .setOrigin(0.5);
+
+                    // Animación simple del título
+                    this.tweens.add({
+                        targets: title,
+                        y: 210,
+                        duration: 2000,
+                        yoyo: true,
+                        repeat: -1,
+                        ease: 'Sine.easeInOut',
+                    });
+
+                    // Botón Jugar
+                    const playBtn = this.add
+                        .text(400, 350, 'JUGAR', {
+                            fontSize: '32px',
+                            fill: '#FFC107',
+                            backgroundColor: '#00000080',
+                            padding: { x: 20, y: 10 },
+                        })
+                        .setOrigin(0.5)
+                        .setInteractive();
+
+                    playBtn.on('pointerover', () => playBtn.setStyle({ fill: '#FFF' }));
+                    playBtn.on('pointerout', () => playBtn.setStyle({ fill: '#FFC107' }));
+                    playBtn.on('pointerdown', () => this.scene.start('GameScene'));
+                }
+            }
+
+            /**
+             * ESCENA 3: EL JUEGO (NIVEL 1)
+             */
+            class GameScene extends Phaser.Scene {
+                constructor() {
+                    super('GameScene');
+                }
+
+                create() {
+                    // Fondo
+                    this.add.image(400, 300, 'sky').setScrollFactor(0); // El fondo sigue a la cámara
+
+                    // --- Crear Mapa del Nivel ---
+                    // Usamos un grupo estático para plataformas (no se mueven, pero colisionan)
+                    this.platforms = this.physics.add.staticGroup();
+
+                    // Función auxiliar para crear bloques de suelo
+                    const createGround = (startX, endX, y) => {
+                        for (let x = startX; x < endX; x += 32) {
+                            this.platforms.create(x, y, 'ground').setOrigin(0, 0).refreshBody();
+                        }
+                    };
+
+                    // Diseño del Nivel (Coordenadas X, Y)
+                    createGround(0, 300, 550); // Suelo inicial
+                    createGround(400, 600, 450); // Plataforma media
+                    createGround(700, 900, 350); // Plataforma alta
+                    createGround(1100, 1600, 550); // Suelo final lejos (hay un hueco mortal)
+                    createGround(1300, 1400, 400); // Plataforma flotante final
+
+                    // --- El Jugador ---
+                    this.player = this.physics.add.sprite(100, 450, 'player');
+                    this.player.setBounce(0.1); // Rebote leve
+                    this.player.setCollideWorldBounds(false); // Permitimos que caiga al vacío
+
+                    // Cámara sigue al jugador
+                    this.cameras.main.setBounds(0, 0, 1600, 600); // Límites del mundo
+                    this.cameras.main.startFollow(this.player, true, 0.08, 0.08);
+
+                    // --- La Meta ---
+                    this.goal = this.physics.add.staticSprite(1500, 486, 'goal'); // Al final del nivel
+
+                    // --- Controles ---
+                    this.cursors = this.input.keyboard.createCursorKeys();
+
+                    // --- Colisiones ---
+                    this.physics.add.collider(this.player, this.platforms);
+
+                    // Evento al llegar a la meta
+                    this.physics.add.overlap(this.player, this.goal, this.winLevel, null, this);
+
+                    // Sistema de Partículas para cuando salta
+                    this.dustParticles = this.add.particles(0, 0, 'dust', {
+                        speed: 100,
+                        scale: { start: 1, end: 0 },
+                        blendMode: 'ADD',
+                        lifespan: 200,
+                        emitting: false,
+                    });
+                }
+
+                update() {
+                    // Lógica de Movimiento
+                    const speed = 200;
+                    const jumpForce = -550;
+
+                    if (this.cursors.left.isDown) {
+                        this.player.setVelocityX(-speed);
+                        this.player.setFlipX(true); // Mirar izquierda
+                    } else if (this.cursors.right.isDown) {
+                        this.player.setVelocityX(speed);
+                        this.player.setFlipX(false); // Mirar derecha
+                    } else {
+                        this.player.setVelocityX(0);
+                    }
+
+                    // Salto (solo si toca el suelo)
+                    if ((this.cursors.up.isDown || this.cursors.space.isDown) && this.player.body.touching.down) {
+                        this.player.setVelocityY(jumpForce);
+
+                        // Efecto visual de polvo al saltar
+                        this.dustParticles.emitParticleAt(this.player.x, this.player.y + 16, 5);
+                    }
+
+                    // --- Condición de Derrota (Caer al vacío) ---
+                    if (this.player.y > 650) {
+                        this.scene.restart();
+                    }
+                }
+
+                winLevel() {
+                    // Pausar físicas
+                    this.physics.pause();
+                    this.player.setTint(0x00ff00); // Ponerse verde de felicidad
+
+                    // Ir a escena de victoria después de un momento
+                    this.time.delayedCall(1000, () => {
+                        this.scene.start('WinScene');
+                    });
+                }
+            }
+
+            /**
+             * ESCENA 4: VICTORIA
+             */
+            class WinScene extends Phaser.Scene {
+                constructor() {
+                    super('WinScene');
+                }
+
+                create() {
+                    this.add.image(400, 300, 'sky');
+
+                    this.add
+                        .text(400, 200, '¡NIVEL COMPLETADO!', {
+                            fontSize: '48px',
+                            fill: '#fff',
+                            stroke: '#000',
+                            strokeThickness: 4,
+                        })
+                        .setOrigin(0.5);
+
+                    const restartBtn = this.add
+                        .text(400, 350, 'Jugar de Nuevo', {
+                            fontSize: '28px',
+                            fill: '#fff',
+                            backgroundColor: '#4CAF50',
+                            padding: { x: 15, y: 10 },
+                        })
+                        .setOrigin(0.5)
+                        .setInteractive();
+
+                    restartBtn.on('pointerdown', () => this.scene.start('MenuScene'));
+                }
+            }
+
+            // Añadir escenas a la configuración
+            config.scene = [BootScene, MenuScene, GameScene, WinScene];
+
+            // Iniciar Juego
+            const game = new Phaser.Game(config);
+        </script>
+    </body>
+</html>

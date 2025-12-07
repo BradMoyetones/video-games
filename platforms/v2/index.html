@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="es">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>Aventura 3D en 2D (Three.js)</title>
+        <style>
+            body {
+                margin: 0;
+                overflow: hidden;
+                background-color: #1a1a2e;
+            }
+            #game-container {
+                width: 100vw;
+                height: 100vh;
+                display: flex;
+                justify-content: center;
+                align-items: center;
+                position: relative;
+            }
+            #ui-overlay {
+                position: absolute;
+                top: 0;
+                left: 0;
+                width: 100%;
+                height: 100%;
+                pointer-events: none; /* Permite clicks a través por defecto */
+                z-index: 100;
+            }
+            .screen {
+                pointer-events: all;
+                position: absolute;
+                top: 0;
+                left: 0;
+                width: 100%;
+                height: 100%;
+                display: flex;
+                flex-direction: column;
+                justify-content: center;
+                align-items: center;
+                background-color: rgba(0, 0, 0, 0.8);
+                color: #fff;
+                font-family: 'Arial', sans-serif;
+                text-align: center;
+                transition: opacity 0.5s;
+            }
+            .hidden {
+                opacity: 0;
+                pointer-events: none;
+            }
+
+            .btn {
+                padding: 15px 30px;
+                margin-top: 20px;
+                font-size: 24px;
+                cursor: pointer;
+                border: none;
+                border-radius: 8px;
+                background-color: #00bcd4;
+                color: white;
+                box-shadow: 0 4px #0097a7;
+                transition: background-color 0.1s, transform 0.1s;
+            }
+            .btn:hover {
+                background-color: #4dd0e1;
+            }
+            .btn:active {
+                transform: translateY(2px);
+                box-shadow: 0 2px #0097a7;
+            }
+
+            #score-display {
+                position: absolute;
+                top: 20px;
+                left: 20px;
+                font-size: 20px;
+                background: rgba(0, 0, 0, 0.5);
+                padding: 5px 10px;
+                border-radius: 5px;
+                pointer-events: none;
+            }
+        </style>
+        <!-- Cargamos Three.js desde CDN -->
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    </head>
+    <body>
+        <div id="game-container">
+            <!-- El canvas de Three.js se inyectará aquí -->
+        </div>
+
+        <div id="ui-overlay">
+            <!-- Pantalla de Puntuación -->
+            <div id="score-display">Monedas: 0 / <span id="max-coins">5</span></div>
+
+            <!-- PANTALLA DE MENÚ -->
+            <div id="menu-screen" class="screen">
+                <h1>AVENTURA PIXEL FOREST (2.5D)</h1>
+                <p>Impulsado por Three.js</p>
+                <button class="btn" onclick="startGame()">JUGAR NIVEL 1</button>
+                <p style="margin-top: 50px">Controles: Flechas ← → para mover, ESPACIO para saltar.</p>
+            </div>
+
+            <!-- PANTALLA DE VICTORIA -->
+            <div id="win-screen" class="screen hidden">
+                <h1>¡NIVEL COMPLETADO!</h1>
+                <p id="final-score">Puntuación Final: 0</p>
+                <button class="btn" onclick="restartGame()">JUGAR DE NUEVO</button>
+            </div>
+
+            <!-- PANTALLA DE GAME OVER -->
+            <div id="gameover-screen" class="screen hidden">
+                <h1>GAME OVER</h1>
+                <p>Caíste al vacío. Inténtalo de nuevo.</p>
+                <button class="btn" onclick="restartGame()">REINICIAR</button>
+            </div>
+        </div>
+
+        <script>
+            // --- VARIABLES GLOBALES DEL JUEGO Y THREE.JS ---
+            let scene, camera, renderer;
+            let player, playerState;
+            let platforms = [];
+            let collectibles = [];
+            let goal;
+            let isGameRunning = false;
+
+            // Parámetros de juego
+            const GRAVITY = -30;
+            const JUMP_VELOCITY = 15;
+            const MOVE_SPEED = 8;
+            const MAX_COINS = 5;
+
+            // Variables de UI
+            const ui = {
+                menu: document.getElementById('menu-screen'),
+                win: document.getElementById('win-screen'),
+                gameover: document.getElementById('gameover-screen'),
+                scoreDisplay: document.getElementById('score-display'),
+                finalScore: document.getElementById('final-score'),
+                maxCoins: document.getElementById('max-coins'),
+            };
+
+            // --- ESTRUCTURA DEL ESTADO DEL JUGADOR ---
+            playerState = {
+                velocity: new THREE.Vector3(0, 0, 0),
+                isGrounded: false,
+                score: 0,
+                hasWon: false,
+                keys: {
+                    left: false,
+                    right: false,
+                    jump: false,
+                },
+            };
+
+            // --- CONFIGURACIÓN DE LA ESCENA ---
+
+            function init() {
+                // 1. ESCENA
+                scene = new THREE.Scene();
+                scene.background = new THREE.Color(0x87ceeb); // Cielo azul claro
+
+                // 2. CÁMARA (Perspectiva, pero fijada para simular 2D - mirando el plano XY)
+                const aspect = window.innerWidth / window.innerHeight;
+                camera = new THREE.PerspectiveCamera(75, aspect, 0.1, 1000);
+                camera.position.set(0, 5, 20); // Posición inicial de la cámara
+                camera.lookAt(0, 5, 0); // Mirando al centro de la acción
+
+                // 3. RENDERER
+                renderer = new THREE.WebGLRenderer({ antialias: true });
+                renderer.setSize(window.innerWidth, window.innerHeight);
+                renderer.shadowMap.enabled = true; // Habilitar sombras (para el toque estético)
+                renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+                document.getElementById('game-container').appendChild(renderer.domElement);
+
+                // 4. LUZ (Ambiental y Direccional)
+                const ambientLight = new THREE.AmbientLight(0xffffff, 0.7);
+                scene.add(ambientLight);
+
+                const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+                directionalLight.position.set(5, 10, 5);
+                directionalLight.castShadow = true;
+                // Configuración de sombra para la luz
+                directionalLight.shadow.mapSize.width = 1024;
+                directionalLight.shadow.mapSize.height = 1024;
+                directionalLight.shadow.camera.near = 0.5;
+                directionalLight.shadow.camera.far = 50;
+                directionalLight.shadow.camera.left = -20;
+                directionalLight.shadow.camera.right = 20;
+                directionalLight.shadow.camera.top = 20;
+                directionalLight.shadow.camera.bottom = -20;
+                scene.add(directionalLight);
+
+                // 5. EVENTOS
+                window.addEventListener('resize', onWindowResize, false);
+                document.addEventListener('keydown', onKeyDown);
+                document.addEventListener('keyup', onKeyUp);
+
+                // 6. CREAR EL NIVEL
+                createLevel();
+
+                // 7. OCULTAR UI
+                hideAllScreens();
+                ui.menu.classList.remove('hidden');
+
+                // 8. INICIAR BUCLE
+                animate();
+            }
+
+            // --- FÍSICAS DE JUEGO Y COLISIONES ---
+
+            /**
+             * Representa una caja (Bounding Box) simplificada para AABB.
+             * Los objetos 3D de Three.js tienen un método .geometry.computeBoundingBox(),
+             * pero es más simple usar una estructura de datos custom para las colisiones.
+             */
+            function checkAABB(box1, box2) {
+                // Obtenemos los límites del primer objeto (el jugador)
+                const p1 = box1.position;
+                const s1 = box1.userData.size;
+
+                // Obtenemos los límites del segundo objeto (plataforma o moneda)
+                const p2 = box2.position;
+                const s2 = box2.userData.size;
+
+                // Comprobación de Colisión Eje X
+                if (p1.x + s1.x / 2 < p2.x - s2.x / 2 || p1.x - s1.x / 2 > p2.x + s2.x / 2) return false;
+                // Comprobación de Colisión Eje Y
+                if (p1.y + s1.y / 2 < p2.y - s2.y / 2 || p1.y - s1.y / 2 > p2.y + s2.y / 2) return false;
+                // Comprobación de Colisión Eje Z (Ignorado para 2.5D, pero incluido por si acaso)
+                if (p1.z + s1.z / 2 < p2.z - s2.z / 2 || p1.z - s1.z / 2 > p2.z + s2.z / 2) return false;
+
+                return true;
+            }
+
+            /**
+             * Función para crear el jugador
+             */
+            function createPlayer() {
+                const geometry = new THREE.BoxGeometry(1, 2, 1);
+                const material = new THREE.MeshLambertMaterial({ color: 0xcc0000 }); // Rojo brillante
+                player = new THREE.Mesh(geometry, material);
+                player.position.set(0, 2, 0); // Empieza en el suelo (Y=1) + altura del suelo (1)
+                player.castShadow = true;
+                player.receiveShadow = true;
+
+                // Almacenar el tamaño real para las colisiones
+                player.userData.size = { x: 1, y: 2, z: 1 };
+                scene.add(player);
+            }
+
+            /**
+             * Función para crear una plataforma
+             */
+            function createPlatform(x, y, z, width, height, depth, color = 0x556b2f) {
+                const geometry = new THREE.BoxGeometry(width, height, depth);
+                const material = new THREE.MeshLambertMaterial({ color: color });
+                const platform = new THREE.Mesh(geometry, material);
+
+                platform.position.set(x, y, z);
+                platform.receiveShadow = true;
+                platform.userData.isPlatform = true;
+                platform.userData.size = { x: width, y: height, z: depth };
+
+                scene.add(platform);
+                platforms.push(platform);
+                return platform;
+            }
+
+            /**
+             * Función para crear una moneda coleccionable
+             */
+            function createCoin(x, y, z) {
+                const geometry = new THREE.CylinderGeometry(0.3, 0.3, 0.1, 16);
+                const material = new THREE.MeshPhongMaterial({ color: 0xffc107, emissive: 0xffd700 });
+                const coin = new THREE.Mesh(geometry, material);
+
+                coin.position.set(x, y, z);
+                coin.rotation.x = Math.PI / 2; // Rotar para que parezca una moneda
+                coin.userData.isCoin = true;
+                coin.userData.size = { x: 0.6, y: 0.1, z: 0.6 }; // Tamaño para AABB
+
+                scene.add(coin);
+                collectibles.push(coin);
+                return coin;
+            }
+
+            /**
+             * Función para crear la meta final
+             */
+            function createGoal(x, y, z) {
+                const geometry = new THREE.TorusGeometry(1, 0.2, 16, 50);
+                const material = new THREE.MeshPhongMaterial({ color: 0x00ff00, emissive: 0x00aa00 });
+                goal = new THREE.Mesh(geometry, material);
+
+                goal.position.set(x, y, z);
+                goal.userData.isGoal = true;
+                goal.userData.size = { x: 2, y: 2, z: 0.5 };
+
+                scene.add(goal);
+            }
+
+            /**
+             * Inicialización del Nivel 1 (Bosque simple)
+             */
+            function createLevel() {
+                // Asegurarse de que el nivel esté vacío si se reinicia
+                platforms.forEach((p) => scene.remove(p));
+                collectibles.forEach((c) => scene.remove(c));
+                if (player) scene.remove(player);
+                if (goal) scene.remove(goal);
+
+                platforms = [];
+                collectibles = [];
+
+                // --- CREAR JUGADOR ---
+                createPlayer();
+
+                // --- TERRENO BASE ---
+                // Ground (X, Y, Z, W, H, D)
+                createPlatform(0, 0, 0, 10, 1, 3); // Suelo de inicio (posición: 0)
+
+                // Plataforma 1: Salto corto
+                createPlatform(8, 2, 0, 5, 1, 3);
+
+                // Plataforma 2: Salto más alto
+                createPlatform(16, 5, 0, 3, 1, 3);
+
+                // Plataforma 3: Salto largo sobre vacío
+                createPlatform(25, 3, 0, 8, 1, 3);
+
+                // Plataforma 4: Final del nivel
+                createPlatform(38, 0, 0, 10, 1, 3);
+
+                // --- COLECCIONABLES (Monedas) ---
+                // (X, Y, Z)
+                createCoin(5, 3, 0);
+                createCoin(16, 7, 0);
+                createCoin(25, 5, 0);
+                createCoin(28, 5, 0);
+                createCoin(42, 2, 0);
+
+                // Actualizar el máximo de monedas en la UI
+                ui.maxCoins.textContent = collectibles.length;
+
+                // --- META ---
+                createGoal(44, 2, 0); // Al final del último bloque
+
+                // Resetear el estado del jugador al iniciar el nivel
+                player.position.set(0, 2, 0);
+                playerState.velocity.set(0, 0, 0);
+                playerState.score = 0;
+                playerState.hasWon = false;
+                updateScoreDisplay();
+            }
+
+            // --- BUCLE PRINCIPAL DE ANIMACIÓN ---
+            const clock = new THREE.Clock();
+            function animate() {
+                requestAnimationFrame(animate);
+
+                const delta = clock.getDelta(); // Tiempo transcurrido desde el último frame
+
+                if (isGameRunning) {
+                    updatePlayer(delta);
+                    checkCollisions();
+                    updateCamera();
+                    checkGameOver();
+
+                    // Rotación de las monedas para el efecto visual
+                    collectibles.forEach((coin) => {
+                        if (coin.parent) {
+                            coin.rotation.y += 0.05;
+                        }
+                    });
+
+                    // Rotación del portal
+                    goal.rotation.z += 0.01;
+                }
+
+                renderer.render(scene, camera);
+            }
+
+            // --- LÓGICA DE JUEGO EN EL BUCLE ---
+
+            function updatePlayer(delta) {
+                // 1. APLICAR GRAVEDAD
+                playerState.velocity.y += GRAVITY * delta;
+
+                // 2. APLICAR MOVIMIENTO LATERAL (Input)
+                playerState.velocity.x = 0;
+                if (playerState.keys.left) {
+                    playerState.velocity.x = -MOVE_SPEED;
+                } else if (playerState.keys.right) {
+                    playerState.velocity.x = MOVE_SPEED;
+                }
+
+                // 3. APLICAR SALTO (Input)
+                if (playerState.keys.jump && playerState.isGrounded) {
+                    playerState.velocity.y = JUMP_VELOCITY;
+                    playerState.isGrounded = false;
+                    // Impedir salto continuo hasta soltar la tecla
+                    playerState.keys.jump = false;
+                }
+
+                // 4. ACTUALIZAR POSICIÓN
+                player.position.x += playerState.velocity.x * delta;
+                player.position.y += playerState.velocity.y * delta;
+            }
+
+            function checkCollisions() {
+                let wasGrounded = playerState.isGrounded;
+                playerState.isGrounded = false;
+
+                // --- COLISIÓN CON PLATAFORMAS ---
+                platforms.forEach((platform) => {
+                    if (checkAABB(player, platform)) {
+                        // Lógica básica para resolver la colisión Y (piso)
+                        const playerBottom = player.position.y - player.userData.size.y / 2;
+                        const platformTop = platform.position.y + platform.userData.size.y / 2;
+
+                        // Si el jugador está cayendo y colisiona con la parte superior de la plataforma
+                        if (playerState.velocity.y < 0 && playerBottom < platformTop) {
+                            // Corregir posición para que se siente justo en la plataforma
+                            player.position.y = platformTop + player.userData.size.y / 2;
+                            playerState.velocity.y = 0; // Detener caída
+                            playerState.isGrounded = true; // Está en el suelo
+                        }
+                    }
+                });
+
+                // --- COLISIÓN CON COLECCIONABLES (Monedas) ---
+                collectibles.forEach((coin, index) => {
+                    if (coin.parent && checkAABB(player, coin)) {
+                        scene.remove(coin);
+                        collectibles[index].parent = null; // Marcar como recolectada
+                        playerState.score++;
+                        updateScoreDisplay();
+                    }
+                });
+
+                // --- COLISIÓN CON LA META ---
+                if (checkAABB(player, goal) && !playerState.hasWon) {
+                    playerState.hasWon = true;
+                    showWinScreen();
+                }
+            }
+
+            function updateCamera() {
+                // La cámara sigue al jugador solo en el eje X
+                camera.position.x = player.position.x;
+            }
+
+            function checkGameOver() {
+                // Si cae por debajo del nivel -10, es Game Over
+                if (player.position.y < -10) {
+                    showGameOverScreen();
+                }
+            }
+
+            // --- MANEJO DE EVENTOS Y UI ---
+
+            function onWindowResize() {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            }
+
+            function onKeyDown(event) {
+                if (!isGameRunning) return;
+
+                switch (event.code) {
+                    case 'ArrowLeft':
+                        playerState.keys.left = true;
+                        break;
+                    case 'ArrowRight':
+                        playerState.keys.right = true;
+                        break;
+                    case 'Space':
+                    case 'ArrowUp':
+                        // Marcamos 'jump' como verdadero. La lógica en updatePlayer lo procesará.
+                        if (playerState.isGrounded) {
+                            playerState.keys.jump = true;
+                        }
+                        break;
+                }
+            }
+
+            function onKeyUp(event) {
+                if (!isGameRunning) return;
+
+                switch (event.code) {
+                    case 'ArrowLeft':
+                        playerState.keys.left = false;
+                        break;
+                    case 'ArrowRight':
+                        playerState.keys.right = false;
+                        break;
+                }
+            }
+
+            function updateScoreDisplay() {
+                ui.scoreDisplay.textContent = `Monedas: ${playerState.score} / ${MAX_COINS}`;
+            }
+
+            function hideAllScreens() {
+                ui.menu.classList.add('hidden');
+                ui.win.classList.add('hidden');
+                ui.gameover.classList.add('hidden');
+                // Mostrar la puntuación solo cuando el juego está en curso o terminado
+                ui.scoreDisplay.style.display = 'block';
+            }
+
+            function startGame() {
+                hideAllScreens();
+                isGameRunning = true;
+            }
+
+            function showWinScreen() {
+                isGameRunning = false;
+                hideAllScreens();
+                ui.win.classList.remove('hidden');
+                ui.finalScore.textContent = `Puntuación Final: ${playerState.score} de ${MAX_COINS} monedas recolectadas.`;
+            }
+
+            function showGameOverScreen() {
+                isGameRunning = false;
+                hideAllScreens();
+                ui.gameover.classList.remove('hidden');
+            }
+
+            function restartGame() {
+                // Recrear el nivel para resetear todos los objetos 3D
+                createLevel();
+                startGame();
+            }
+
+            // Iniciar la aplicación al cargar la ventana
+            window.onload = init;
+        </script>
+    </body>
+</html>
